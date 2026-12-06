@@ -1,0 +1,378 @@
+package main
+
+import (
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// mockBin fills a temporary directory with fake commands. Each entry in
+// scripts is a /bin/sh body stored at that relative path. Names in real are
+// linked to the host's own binaries.
+func mockBin(t *testing.T, scripts map[string]string, real ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range scripts {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range real {
+		binary, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(binary, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// runScript runs a shell script that can only see the commands in dir.
+func runScript(dir, script string, env ...string) (string, int) {
+	cmd := exec.Command("/bin/sh", "-c", script)
+	cmd.Env = append([]string{"PATH=" + dir}, env...)
+	output, _ := cmd.CombinedOutput()
+	return string(output), cmd.ProcessState.ExitCode()
+}
+
+// ran returns the commands that fake binaries reported with a "RAN " prefix.
+func ran(output string) []string {
+	var commands []string
+	for _, line := range strings.Split(output, "\n") {
+		if command, ok := strings.CutPrefix(line, "RAN "); ok {
+			commands = append(commands, command)
+		}
+	}
+	return commands
+}
+
+const fakePipx = `case "$*" in
+*--help*) [ "$mode" = unsupported ] || echo "usage: pipx upgrade-all [--global]" ;;
+*) echo RAN pipx "$@"
+   case "$mode" in
+   denied) echo "PermissionError: [Errno 13] Permission denied" >&2; exit 1 ;;
+   broken) echo "unexpected failure" >&2; exit 3 ;;
+   esac ;;
+esac`
+
+func TestUpdate(t *testing.T) {
+	for _, platform := range []string{"darwin", "linux"} {
+		steps := []string{"/usr/bin/sudo apt-get update", "/usr/bin/sudo apt-get upgrade -y", "brew update", "brew upgrade", "npm update --global", "pipx upgrade-all"}
+		steps = append(steps, "sh -c "+pipxScript+"\nglobal_pipx", "sh -c "+dockerScript+"\nupdate_docker")
+		if platform == "darwin" {
+			steps = append(steps, "mas outdated", "/usr/bin/sudo /opt/local/bin/port selfupdate", "/usr/bin/sudo /opt/local/bin/port upgrade outdated", "/usr/bin/sudo /opt/pkg/bin/pkgin update", "/usr/bin/sudo /opt/pkg/bin/pkgin upgrade", "/usr/sbin/softwareupdate --install --all")
+		}
+		for _, fail := range append(slices.Clone(steps), "") {
+			var calls []string
+			var output strings.Builder
+			err := update(nil, &output, false, platform, func(path string) bool { return path != "/usr/pkg/bin/pkgin" }, func(name string, args ...string) error {
+				step := strings.Join(append([]string{name}, args...), " ")
+				calls = append(calls, step)
+				if step == fail {
+					return errors.New("simulated failure")
+				}
+				return nil
+			})
+			if strings.Contains(output.String(), "failed: simulated failure") != (fail != "") {
+				t.Fatalf("unexpected failure output %q", output.String())
+			}
+			if !slices.Equal(calls, steps) || (err != nil) != (fail != "") {
+				t.Fatalf("failure at %q: calls %v, error %v", fail, calls, err)
+			}
+		}
+	}
+}
+
+func TestStepLabels(t *testing.T) {
+	var output strings.Builder
+	err := update(nil, &output, false, "linux", func(name string) bool { return name == "pipx" || name == "docker" }, func(string, ...string) error { return nil })
+	want := "Updater\n\n[1/3] pipx upgrade-all\n[1/3] pipx upgrade-all passed\n\n[2/3] pipx upgrade-all --global\n[2/3] pipx upgrade-all --global passed\n\n[3/3] Update running Docker containers\n[3/3] Update running Docker containers passed\n\nComplete · All steps succeeded.\n"
+	if err != nil || output.String() != want {
+		t.Fatalf("output %q, error %v", output.String(), err)
+	}
+}
+
+func TestStepResultColors(t *testing.T) {
+	for _, color := range []bool{false, true} {
+		var output strings.Builder
+		err := update(nil, &output, color, "linux", func(name string) bool { return name == "brew" }, func(_ string, args ...string) error {
+			if args[0] == "update" {
+				return errors.New("offline")
+			}
+			return nil
+		})
+		red, green, reset := "", "", ""
+		if color {
+			red, green, reset = "\x1b[1;31m", "\x1b[1;32m", "\x1b[0m"
+		}
+		if err == nil || !strings.Contains(output.String(), red+"[1/2]"+reset+" brew update failed: offline") ||
+			!strings.Contains(output.String(), green+"[2/2]"+reset+" brew upgrade passed") {
+			t.Fatalf("color=%t: output %q, error %v", color, output.String(), err)
+		}
+	}
+}
+
+func TestMacWithoutPackageManagers(t *testing.T) {
+	var calls []string
+	err := update(nil, io.Discard, false, "darwin", func(string) bool { return false }, func(name string, args ...string) error {
+		calls = append(calls, name)
+		return nil
+	})
+	if err != nil || !slices.Equal(calls, []string{"/usr/sbin/softwareupdate"}) {
+		t.Fatalf("commands %v, error %v", calls, err)
+	}
+}
+
+func TestLinuxWithoutPackageManagers(t *testing.T) {
+	err := update(nil, io.Discard, false, "linux", func(string) bool { return false }, func(string, ...string) error {
+		t.Fatal("ran a command without a package manager")
+		return nil
+	})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+}
+
+func TestOptionalMasInstall(t *testing.T) {
+	for _, answer := range []string{"yes", "n", "", "yes please", "noninteractive"} {
+		var input io.Reader = strings.NewReader(answer + "\n")
+		if answer == "noninteractive" {
+			input = nil
+		}
+		var commands []string
+		var output strings.Builder
+		err := update(input, &output, false, "darwin", func(name string) bool { return name == "brew" }, func(name string, args ...string) error {
+			commands = append(commands, strings.Join(append([]string{name}, args...), " "))
+			return nil
+		})
+		want := []string{"brew update", "brew upgrade"}
+		if answer == "yes" {
+			want = append(want, "brew install mas", "mas outdated")
+		}
+		want = append(want, "/usr/sbin/softwareupdate --install --all")
+		if err != nil || !slices.Equal(commands, want) || strings.Contains(output.String(), "[y/N]") != (input != nil) {
+			t.Errorf("answer %q: commands %v, output %q, error %v", answer, commands, output.String(), err)
+		}
+	}
+}
+
+func TestFailedMasInstall(t *testing.T) {
+	var calls []string
+	var output strings.Builder
+	err := update(strings.NewReader("y\n"), &output, false, "darwin", func(name string) bool { return name == "brew" }, func(name string, args ...string) error {
+		calls = append(calls, strings.Join(append([]string{name}, args...), " "))
+		if name == "brew" && args[0] == "install" {
+			return errors.New("offline")
+		}
+		return nil
+	})
+	want := []string{"brew update", "brew upgrade", "brew install mas", "/usr/sbin/softwareupdate --install --all"}
+	if err == nil || !slices.Equal(calls, want) || !strings.Contains(output.String(), "mas outdated skipped") {
+		t.Fatalf("calls %v, output %q, error %v", calls, output.String(), err)
+	}
+}
+
+func TestUpdateRemote(t *testing.T) {
+	failure := errors.New("SSH failed")
+	err := updateRemote("ubuntu@vps", true, func(name string, args ...string) error {
+		want := []string{"-t", "--", "ubuntu@vps"}
+		if name != "ssh" || len(args) != 4 || !slices.Equal(args[:3], want) {
+			t.Fatalf("unexpected command %s %v", name, args)
+		}
+		// A csh or tcsh login shell rejects a quoted string that spans lines.
+		if strings.Contains(args[3], "\n") || !strings.Contains(args[3], "color=true") {
+			t.Fatalf("unexpected remote command %q", args[3])
+		}
+		return failure
+	})
+	if !errors.Is(err, failure) {
+		t.Fatalf("expected SSH failure, got %v", err)
+	}
+	for _, host := range []string{"", "-oProxyCommand=x", "ubuntu@", "host;cmd"} {
+		if err := updateRemote(host, false, func(string, ...string) error {
+			t.Fatal("ran SSH with invalid destination", host)
+			return nil
+		}); err == nil {
+			t.Errorf("accepted invalid destination %q", host)
+		}
+	}
+}
+
+func TestRemotePackageUpdates(t *testing.T) {
+	dir := mockBin(t, map[string]string{
+		"uname":   "echo Linux",
+		"apt-get": `echo RAN apt-get "$@"`,
+		"sudo":    `echo RAN sudo "$@"`,
+		"brew":    `echo RAN brew "$@"`,
+		"npm":     `echo RAN npm "$@"`,
+		"pipx":    fakePipx,
+	}, "sh", "tr", "mktemp", "tee", "grep", "rm")
+	err := updateRemote("host", false, func(_ string, args ...string) error {
+		output, status := runScript(dir, args[3])
+		want := []string{"sudo apt-get update", "sudo apt-get upgrade -y", "brew update", "brew upgrade", "npm update --global", "pipx upgrade-all", "pipx upgrade-all --global"}
+		if status != 0 || !slices.Equal(ran(output), want) ||
+			!strings.HasPrefix(output, "Updater\n\n[1/7] sudo apt-get update\n") ||
+			!strings.HasSuffix(output, "[7/7] pipx upgrade-all --global passed\n\nComplete · All steps succeeded.\n") {
+			t.Errorf("status %d, output %q", status, output)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRemoteContinuesAfterFailure(t *testing.T) {
+	dir := mockBin(t, map[string]string{
+		"uname": "echo Linux",
+		"brew":  `[ "$1" != update ]`,
+	})
+	for _, color := range []bool{false, true} {
+		red, green, reset := "", "", ""
+		if color {
+			red, green, reset = "\x1b[1;31m", "\x1b[1;32m", "\x1b[0m"
+		}
+		output, status := runScript(dir, remoteScript, "color="+map[bool]string{false: "false", true: "true"}[color])
+		if status != 1 || !strings.Contains(output, red+"[1/2]"+reset+" brew update failed (exit 1)\n") ||
+			!strings.Contains(output, green+"[2/2]"+reset+" brew upgrade passed\n") ||
+			!strings.HasSuffix(output, "Updater: 1 of 2 steps failed\n") {
+			t.Fatalf("color=%t: status %d, output %q", color, status, output)
+		}
+	}
+}
+
+func TestRemoteWithoutPackageManagers(t *testing.T) {
+	dir := mockBin(t, map[string]string{"uname": "echo Linux"})
+	output, status := runScript(dir, remoteScript)
+	if status != 1 || !strings.Contains(output, "no supported package manager found") {
+		t.Fatalf("status %d, output %q", status, output)
+	}
+}
+
+// TestLocalAndRemoteParity checks that the local Go step list and the remote
+// shell step list announce the same steps in the same order.
+func TestLocalAndRemoteParity(t *testing.T) {
+	// The remote script names these macOS tools by absolute path. Redirect
+	// each one into the fake directory so the test never runs the real tool.
+	absolute := []string{"/usr/sbin/softwareupdate", "/opt/local/bin/port", "/opt/pkg/bin/pkgin", "/usr/pkg/bin/pkgin"}
+	summary := func(output string) []string {
+		var lines []string
+		for _, line := range strings.Split(output, "\n") {
+			if strings.HasPrefix(line, "[") || strings.HasPrefix(line, "Updater") || strings.HasPrefix(line, "Complete") {
+				lines = append(lines, line)
+			}
+		}
+		return lines
+	}
+	for platform, kernel := range map[string]string{"linux": "Linux", "darwin": "Darwin"} {
+		t.Run(platform, func(t *testing.T) {
+			installed := []string{"apt-get", "brew", "npm", "pipx", "docker", "mas", "/opt/local/bin/port", "/opt/pkg/bin/pkgin"}
+			var local strings.Builder
+			err := update(nil, &local, false, platform, func(name string) bool { return slices.Contains(installed, name) }, func(string, ...string) error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			scripts := map[string]string{"uname": "echo " + kernel, "sudo": ":", "pipx": fakePipx, "usr/sbin/softwareupdate": ":"}
+			for _, name := range installed[:6] {
+				if name != "pipx" {
+					scripts[name] = ":"
+				}
+			}
+			for _, path := range installed[6:] {
+				scripts[path[1:]] = ":"
+			}
+			dir := mockBin(t, scripts, "mktemp", "tee", "grep", "rm")
+			script := dockerScript + "\n" + pipxScript + "\n" + remoteScript
+			for _, path := range absolute {
+				if strings.Contains(script, dir+path) {
+					t.Fatalf("%s is already redirected", path)
+				}
+				script = strings.ReplaceAll(script, path, dir+path)
+				if strings.Count(script, path) != strings.Count(script, dir+path) {
+					t.Fatalf("%s is not fully redirected", path)
+				}
+			}
+			remote, status := runScript(dir, script)
+			if status != 0 {
+				t.Fatalf("status %d, output %q", status, remote)
+			}
+
+			want := summary(strings.ReplaceAll(local.String(), "/usr/bin/sudo ", "sudo "))
+			got := summary(strings.ReplaceAll(remote, dir, ""))
+			if !slices.Equal(got, want) {
+				t.Fatalf("remote steps\n%s\nlocal steps\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+		})
+	}
+}
+
+func TestGlobalPipx(t *testing.T) {
+	dir := mockBin(t, map[string]string{
+		"pipx": fakePipx,
+		"sudo": `echo RAN sudo "$@"`,
+		"id":   "echo 501",
+	}, "mktemp", "tee", "grep", "rm")
+	for _, tc := range []struct {
+		mode   string
+		status int
+		ran    []string
+		output string
+	}{
+		{"unsupported", 0, nil, "does not support --global"},
+		{"working", 0, []string{"pipx upgrade-all --global"}, ""},
+		{"denied", 0, []string{"pipx upgrade-all --global", "sudo PIPX_GLOBAL_HOME=/srv/pipx " + filepath.Join(dir, "pipx") + " upgrade-all --global"}, "Permission denied"},
+		{"broken", 3, []string{"pipx upgrade-all --global"}, "unexpected failure"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			output, status := runScript(dir, pipxScript+"\nglobal_pipx", "mode="+tc.mode, "PIPX_GLOBAL_HOME=/srv/pipx")
+			if status != tc.status || !slices.Equal(ran(output), tc.ran) || !strings.Contains(output, tc.output) {
+				t.Fatalf("status %d, output %q", status, output)
+			}
+		})
+	}
+}
+
+func TestDockerUpdates(t *testing.T) {
+	for _, tc := range []struct {
+		mode, want string
+		fail       bool
+	}{
+		{"offline", "Skipping Docker", false},
+		{"denied", "cannot access the daemon", true},
+		{"empty", "No running Docker containers", false},
+		{"running", "--cleanup --run-once web db", false},
+		{"failed", "--cleanup --run-once web db", true},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			mock := `docker() {
+case "$1" in
+info) if [ "$mode" = denied ]; then echo "permission denied while trying to connect to the Docker daemon socket" >&2; return 1; fi
+    [ "$mode" != offline ];;
+ps) [ "$*" = "ps --filter status=running --format {{.Names}}" ] || return 2
+    if [ "$mode" != empty ]; then printf 'web\ndb\n'; fi;;
+run) echo "$@"; [ "$mode" != failed ];;
+*) return 2;;
+esac
+}
+`
+			cmd := exec.Command("sh", "-c", mock+dockerScript+"\nupdate_docker")
+			cmd.Env = append(os.Environ(), "mode="+tc.mode)
+			out, err := cmd.CombinedOutput()
+			if (err != nil) != tc.fail || !strings.Contains(string(out), tc.want) {
+				t.Fatalf("output %q, error %v", out, err)
+			}
+		})
+	}
+}
