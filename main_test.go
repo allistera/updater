@@ -69,7 +69,7 @@ esac`
 func TestUpdate(t *testing.T) {
 	for _, platform := range []string{"darwin", "linux"} {
 		steps := []string{"/usr/bin/sudo apt-get update", "/usr/bin/sudo apt-get upgrade -y", "brew update", "brew upgrade", "npm update --global", "pipx upgrade-all"}
-		steps = append(steps, "sh -c "+pipxScript+"\nglobal_pipx", "sh -c "+dockerScript+"\nupdate_docker")
+		steps = append(steps, "sh -c "+pipxScript+"\nglobal_pipx", "sh -c "+selection{}.dockerHelper()+"\nupdate_docker")
 		if platform == "darwin" {
 			steps = append(steps, "mas outdated", "/usr/bin/sudo /opt/local/bin/port selfupdate", "/usr/bin/sudo /opt/local/bin/port upgrade outdated", "/usr/bin/sudo /opt/pkg/bin/pkgin update", "/usr/bin/sudo /opt/pkg/bin/pkgin upgrade", "/usr/sbin/softwareupdate --install --all")
 		}
@@ -359,8 +359,8 @@ func TestDockerUpdates(t *testing.T) {
 		{"offline", "Skipping Docker", false},
 		{"denied", "cannot access the daemon", true},
 		{"empty", "No running Docker containers", false},
-		{"running", "--cleanup --run-once web db", false},
-		{"failed", "--cleanup --run-once web db", true},
+		{"running", "--run-once web db", false},
+		{"failed", "--run-once web db", true},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			mock := `docker() {
@@ -415,5 +415,41 @@ func TestManagerFilters(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDockerCleanupSelection(t *testing.T) {
+	dir := mockBin(t, map[string]string{
+		"uname": "echo Linux",
+		"docker": `case "$1" in
+info) ;;
+ps) echo web ;;
+run) echo RAN "$@" ;;
+esac`,
+	}, "sh", "tr")
+	for _, cleanup := range []bool{false, true} {
+		selected := selection{only: []string{"docker"}, dockerCleanup: cleanup}
+		check := func(script string) {
+			t.Helper()
+			output, status := runScript(dir, script, "docker_cleanup=true")
+			calls := ran(output)
+			if status != 0 || len(calls) != 1 || !strings.HasSuffix(calls[0], "--run-once web") || slices.Contains(strings.Fields(calls[0]), "--cleanup") != cleanup {
+				t.Fatalf("cleanup=%t: status %d, output %q", cleanup, status, output)
+			}
+		}
+		err := update(selected, nil, io.Discard, false, "linux", func(name string) bool { return name == "docker" }, func(_ string, args ...string) error {
+			check(args[1])
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = updateRemote(selected, "host", false, func(_ string, args ...string) error {
+			check(args[3])
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }

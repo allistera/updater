@@ -18,8 +18,12 @@ update_docker() {
 
     # Docker container names contain no whitespace or shell pattern characters.
     set -- $containers
+    set -- --run-once "$@"
+    if [ "${docker_cleanup:-false}" = true ]; then
+        set -- --cleanup "$@"
+    fi
     docker run --rm --label com.centurylinklabs.watchtower.enable=false \
         --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock \
         nickfedor/watchtower:1.24.3@sha256:849df619799241d19611336404e47d6a1c38373b1da5210aaaa1c3abd70d4187 \
-        --cleanup --run-once "$@"
+        "$@"
 }

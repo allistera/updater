@@ -27,7 +27,12 @@ var remoteScript string
 var managers = []string{"apt", "brew", "npm", "pipx", "docker", "mas", "macports", "pkgsrc", "macos"}
 
 type selection struct {
-	only, skip []string
+	dockerCleanup bool
+	only, skip    []string
+}
+
+func (s selection) dockerHelper() string {
+	return fmt.Sprintf("docker_cleanup=%t\n%s", s.dockerCleanup, dockerScript)
 }
 
 func managerList(value string) ([]string, error) {
@@ -92,7 +97,7 @@ func update(selected selection, in io.Reader, out io.Writer, color bool, platfor
 		steps = append(steps, command("Update user pipx apps", "User pipx Apps Updated", "pipx", "upgrade-all"), shell("Check system-wide pipx apps for updates", "System-wide pipx Check Complete", pipxScript+"\nglobal_pipx"))
 	}
 	if selected.includes("docker") && available("docker") {
-		steps = append(steps, shell("Check running Docker containers for updates", "Docker Update Check Complete", dockerScript+"\nupdate_docker"))
+		steps = append(steps, shell("Check running Docker containers for updates", "Docker Update Check Complete", selected.dockerHelper()+"\nupdate_docker"))
 	}
 	if platform == "darwin" {
 		hasMas := selected.includes("mas") && available("mas")
@@ -188,7 +193,7 @@ func updateRemote(selected selection, host string, color bool, run func(string, 
 		}
 	}
 	filterActive := len(selected.only)+len(selected.skip) > 0
-	script := fmt.Sprintf("filter_active=%t\nenabled=%s\ncolor=%t\n%s\n%s\n%s", filterActive, strings.Join(enabled, ","), color, dockerScript, pipxScript, remoteScript)
+	script := fmt.Sprintf("filter_active=%t\nenabled=%s\ncolor=%t\n%s\n%s\n%s", filterActive, strings.Join(enabled, ","), color, selected.dockerHelper(), pipxScript, remoteScript)
 	if strings.Contains(script, remoteSeparator) {
 		return errors.New("remote script contains the reserved separator character")
 	}
@@ -199,9 +204,10 @@ func updateRemote(selected selection, host string, color bool, run func(string, 
 
 func main() {
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "Usage: updater [--only list] [--skip list]\n       updater [--only list] [--skip list] remote [user@]host\nUpdate installed package managers (APT, Homebrew, npm, pipx, MacPorts, pkgin), running Docker containers, and macOS system software.")
+		fmt.Fprintln(os.Stderr, "Usage: updater [--only list] [--skip list] [--docker-cleanup]\n       updater [--only list] [--skip list] [--docker-cleanup] remote [user@]host\nUpdate installed package managers (APT, Homebrew, npm, pipx, MacPorts, pkgin), running Docker containers, and macOS system software.")
 	}
 	var selected selection
+	flag.BoolVar(&selected.dockerCleanup, "docker-cleanup", false, "remove old Docker images after updating containers")
 	flag.Func("only", "include comma-separated managers", func(value string) error {
 		names, err := managerList(value)
 		selected.only = append(selected.only, names...)
