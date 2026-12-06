@@ -19,7 +19,7 @@ update_docker() {
     # Docker container names contain no whitespace or shell pattern characters.
     set -- $containers
     set -- --run-once "$@"
-    if [ "${docker_cleanup:-false}" = true ]; then
+    if [ "${keep_docker_images:-false}" != true ]; then
         set -- --cleanup "$@"
     fi
     docker run --rm --label com.centurylinklabs.watchtower.enable=false \

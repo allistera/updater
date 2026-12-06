@@ -78,7 +78,7 @@ Local and remote runs check whether the Docker CLI can reach its daemon.
 - If the current user is not permitted to use the daemon, the Docker step fails.
 - Otherwise the updater lists running containers and runs Watchtower once against those names. It pulls updates for their configured image references and recreates containers whose images changed, briefly interrupting those services.
 - Stopped containers are skipped. A version tag stays on that tag, and a digest pin stays on that digest.
-- Previous images are retained by default. To have Watchtower remove the old images of containers it updates, pass `--docker-cleanup`. For example, use `./updater --only docker --docker-cleanup` locally or `./updater --only docker --docker-cleanup remote user@host` over SSH.
+- Watchtower removes the previous images of containers it updates by default. To keep those images, pass `--keep-docker-images`. For example, use `./updater --only docker --keep-docker-images` locally or `./updater --only docker --keep-docker-images remote user@host` over SSH.
 
 The temporary Watchtower 1.24.3 container uses a pinned image digest and accesses the daemon through its host-side `/var/run/docker.sock`. This requires a daemon exposing that socket. Watchtower exclusion labels are respected. Private registries requiring credentials may need separate configuration.
 

@@ -359,8 +359,8 @@ func TestDockerUpdates(t *testing.T) {
 		{"offline", "Skipping Docker", false},
 		{"denied", "cannot access the daemon", true},
 		{"empty", "No running Docker containers", false},
-		{"running", "--run-once web db", false},
-		{"failed", "--run-once web db", true},
+		{"running", "--cleanup --run-once web db", false},
+		{"failed", "--cleanup --run-once web db", true},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			mock := `docker() {
@@ -427,14 +427,14 @@ ps) echo web ;;
 run) echo RAN "$@" ;;
 esac`,
 	}, "sh", "tr")
-	for _, cleanup := range []bool{false, true} {
-		selected := selection{only: []string{"docker"}, dockerCleanup: cleanup}
+	for _, keep := range []bool{false, true} {
+		selected := selection{only: []string{"docker"}, keepDockerImages: keep}
 		check := func(script string) {
 			t.Helper()
-			output, status := runScript(dir, script, "docker_cleanup=true")
+			output, status := runScript(dir, script, "keep_docker_images=true")
 			calls := ran(output)
-			if status != 0 || len(calls) != 1 || !strings.HasSuffix(calls[0], "--run-once web") || slices.Contains(strings.Fields(calls[0]), "--cleanup") != cleanup {
-				t.Fatalf("cleanup=%t: status %d, output %q", cleanup, status, output)
+			if status != 0 || len(calls) != 1 || !strings.HasSuffix(calls[0], "--run-once web") || slices.Contains(strings.Fields(calls[0]), "--cleanup") != !keep {
+				t.Fatalf("keep=%t: status %d, output %q", keep, status, output)
 			}
 		}
 		err := update(selected, nil, io.Discard, false, "linux", func(name string) bool { return name == "docker" }, func(_ string, args ...string) error {

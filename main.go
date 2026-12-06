@@ -27,12 +27,12 @@ var remoteScript string
 var managers = []string{"apt", "brew", "npm", "pipx", "docker", "mas", "macports", "pkgsrc", "macos"}
 
 type selection struct {
-	dockerCleanup bool
-	only, skip    []string
+	keepDockerImages bool
+	only, skip       []string
 }
 
 func (s selection) dockerHelper() string {
-	return fmt.Sprintf("docker_cleanup=%t\n%s", s.dockerCleanup, dockerScript)
+	return fmt.Sprintf("keep_docker_images=%t\n%s", s.keepDockerImages, dockerScript)
 }
 
 func managerList(value string) ([]string, error) {
@@ -204,10 +204,10 @@ func updateRemote(selected selection, host string, color bool, run func(string, 
 
 func main() {
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "Usage: updater [--only list] [--skip list] [--docker-cleanup]\n       updater [--only list] [--skip list] [--docker-cleanup] remote [user@]host\nUpdate installed package managers (APT, Homebrew, npm, pipx, MacPorts, pkgin), running Docker containers, and macOS system software.")
+		fmt.Fprintln(os.Stderr, "Usage: updater [--only list] [--skip list] [--keep-docker-images]\n       updater [--only list] [--skip list] [--keep-docker-images] remote [user@]host\nUpdate installed package managers (APT, Homebrew, npm, pipx, MacPorts, pkgin), running Docker containers, and macOS system software.")
 	}
 	var selected selection
-	flag.BoolVar(&selected.dockerCleanup, "docker-cleanup", false, "remove old Docker images after updating containers")
+	flag.BoolVar(&selected.keepDockerImages, "keep-docker-images", false, "keep old Docker images after updating containers")
 	flag.Func("only", "include comma-separated managers", func(value string) error {
 		names, err := managerList(value)
 		selected.only = append(selected.only, names...)
