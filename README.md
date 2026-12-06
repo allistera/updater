@@ -2,14 +2,23 @@
 
 A terminal CLI that updates the package managers it finds, running Docker containers, and macOS system software. It works on the local machine or on a remote host over SSH.
 
-## Build and run
+## Getting started
 
-With Go 1.22 or newer installed, build and run from this directory:
+With Git, Make, and Go 1.22 or newer installed, clone the repository and build the CLI.
 
 ```sh
+git clone https://github.com/allistera/updater.git
+cd updater
 make build
+```
+
+To start updating the local machine, run the following command.
+
+```sh
 ./updater
 ```
+
+To update another machine over SSH, see [Update a remote host](#update-a-remote-host).
 
 ## What it updates
 
