@@ -97,7 +97,7 @@ func TestUpdate(t *testing.T) {
 func TestStepLabels(t *testing.T) {
 	var output strings.Builder
 	err := update(nil, &output, false, "linux", func(name string) bool { return name == "pipx" || name == "docker" }, func(string, ...string) error { return nil })
-	want := "Updater\n\n[1/3] pipx upgrade-all\n[1/3] pipx upgrade-all passed\n\n[2/3] pipx upgrade-all --global\n[2/3] pipx upgrade-all --global passed\n\n[3/3] Update running Docker containers\n[3/3] Update running Docker containers passed\n\nComplete · All steps succeeded.\n"
+	want := "Updater\n\n[1/3] Update user pipx apps\n[1/3] User pipx Apps Updated\n\n[2/3] Check system-wide pipx apps for updates\n[2/3] System-wide pipx Check Complete\n\n[3/3] Check running Docker containers for updates\n[3/3] Docker Update Check Complete\n\nComplete · All steps succeeded.\n"
 	if err != nil || output.String() != want {
 		t.Fatalf("output %q, error %v", output.String(), err)
 	}
@@ -116,8 +116,8 @@ func TestStepResultColors(t *testing.T) {
 		if color {
 			red, green, reset = "\x1b[1;31m", "\x1b[1;32m", "\x1b[0m"
 		}
-		if err == nil || !strings.Contains(output.String(), red+"[1/2]"+reset+" brew update failed: offline") ||
-			!strings.Contains(output.String(), green+"[2/2]"+reset+" brew upgrade passed") {
+		if err == nil || !strings.Contains(output.String(), red+"[1/2]"+reset+" Refresh Homebrew failed: offline") ||
+			!strings.Contains(output.String(), green+"[2/2]"+reset+" Homebrew Packages Updated") {
 			t.Fatalf("color=%t: output %q, error %v", color, output.String(), err)
 		}
 	}
@@ -178,7 +178,7 @@ func TestFailedMasInstall(t *testing.T) {
 		return nil
 	})
 	want := []string{"brew update", "brew upgrade", "brew install mas", "/usr/sbin/softwareupdate --install --all"}
-	if err == nil || !slices.Equal(calls, want) || !strings.Contains(output.String(), "mas outdated skipped") {
+	if err == nil || !slices.Equal(calls, want) || !strings.Contains(output.String(), "Check for Mac App Store updates skipped") {
 		t.Fatalf("calls %v, output %q, error %v", calls, output.String(), err)
 	}
 }
@@ -222,8 +222,9 @@ func TestRemotePackageUpdates(t *testing.T) {
 		output, status := runScript(dir, args[3])
 		want := []string{"sudo apt-get update", "sudo apt-get upgrade -y", "brew update", "brew upgrade", "npm update --global", "pipx upgrade-all", "pipx upgrade-all --global"}
 		if status != 0 || !slices.Equal(ran(output), want) ||
-			!strings.HasPrefix(output, "Updater\n\n[1/7] sudo apt-get update\n") ||
-			!strings.HasSuffix(output, "[7/7] pipx upgrade-all --global passed\n\nComplete · All steps succeeded.\n") {
+			!strings.Contains(output, "[5/7] All Global NPM Packages Updated\n") ||
+			!strings.HasPrefix(output, "Updater\n\n[1/7] Refresh APT package lists\n") ||
+			!strings.HasSuffix(output, "[7/7] System-wide pipx Check Complete\n\nComplete · All steps succeeded.\n") {
 			t.Errorf("status %d, output %q", status, output)
 		}
 		return nil
@@ -244,8 +245,8 @@ func TestRemoteContinuesAfterFailure(t *testing.T) {
 			red, green, reset = "\x1b[1;31m", "\x1b[1;32m", "\x1b[0m"
 		}
 		output, status := runScript(dir, remoteScript, "color="+map[bool]string{false: "false", true: "true"}[color])
-		if status != 1 || !strings.Contains(output, red+"[1/2]"+reset+" brew update failed (exit 1)\n") ||
-			!strings.Contains(output, green+"[2/2]"+reset+" brew upgrade passed\n") ||
+		if status != 1 || !strings.Contains(output, red+"[1/2]"+reset+" Refresh Homebrew failed (exit 1)\n") ||
+			!strings.Contains(output, green+"[2/2]"+reset+" Homebrew Packages Updated\n") ||
 			!strings.HasSuffix(output, "Updater: 1 of 2 steps failed\n") {
 			t.Fatalf("color=%t: status %d, output %q", color, status, output)
 		}

@@ -46,7 +46,7 @@ Notes on individual steps:
 
 ## Output and exit status
 
-- Each step displays its position, such as `[2/7]`, and streams the command output.
+- Each step shows its position and a plain-language description while streaming the tool’s own output. For example, a successful global npm update ends with `All Global NPM Packages Updated`.
 - After a step finishes, its marker appears green for a pass or red for a failure. Set `NO_COLOR=1` to disable color.
 - A failed step is reported and the remaining steps still run.
 - The exit status is nonzero if any step failed, or if no supported package manager was found.

@@ -25,17 +25,18 @@ var remoteScript string
 
 type step struct {
 	label       string
+	success     string
 	command     []string
 	installsMas bool
 	needsMas    bool
 }
 
-func command(args ...string) step {
-	return step{label: strings.Join(args, " "), command: args}
+func command(label, success string, args ...string) step {
+	return step{label: label, success: success, command: args}
 }
 
-func shell(label, script string) step {
-	return step{label: label, command: []string{"sh", "-c", script}}
+func shell(label, success, script string) step {
+	return command(label, success, "sh", "-c", script)
 }
 
 // Keep this list in step with steps() in remote.sh; TestLocalAndRemoteParity
@@ -49,20 +50,20 @@ func update(in io.Reader, out io.Writer, color bool, platform string, available 
 	const sudo = "/usr/bin/sudo"
 	var steps []step
 	if available("apt-get") {
-		steps = append(steps, command(sudo, "apt-get", "update"), command(sudo, "apt-get", "upgrade", "-y"))
+		steps = append(steps, command("Refresh APT package lists", "APT Package Lists Refreshed", sudo, "apt-get", "update"), command("Update APT packages", "APT Packages Updated", sudo, "apt-get", "upgrade", "-y"))
 	}
 	hasBrew := available("brew")
 	if hasBrew {
-		steps = append(steps, command("brew", "update"), command("brew", "upgrade"))
+		steps = append(steps, command("Refresh Homebrew", "Homebrew Refreshed", "brew", "update"), command("Update Homebrew packages", "Homebrew Packages Updated", "brew", "upgrade"))
 	}
 	if available("npm") {
-		steps = append(steps, command("npm", "update", "--global"))
+		steps = append(steps, command("Update global NPM packages", "All Global NPM Packages Updated", "npm", "update", "--global"))
 	}
 	if available("pipx") {
-		steps = append(steps, command("pipx", "upgrade-all"), shell("pipx upgrade-all --global", pipxScript+"\nglobal_pipx"))
+		steps = append(steps, command("Update user pipx apps", "User pipx Apps Updated", "pipx", "upgrade-all"), shell("Check system-wide pipx apps for updates", "System-wide pipx Check Complete", pipxScript+"\nglobal_pipx"))
 	}
 	if available("docker") {
-		steps = append(steps, shell("Update running Docker containers", dockerScript+"\nupdate_docker"))
+		steps = append(steps, shell("Check running Docker containers for updates", "Docker Update Check Complete", dockerScript+"\nupdate_docker"))
 	}
 	if platform == "darwin" {
 		hasMas := available("mas")
@@ -72,7 +73,7 @@ func update(in io.Reader, out io.Writer, color bool, platform string, available 
 			if scanner.Scan() {
 				switch strings.ToLower(strings.TrimSpace(scanner.Text())) {
 				case "y", "yes":
-					install := command("brew", "install", "mas")
+					install := command("Install the Mac App Store CLI", "Mac App Store CLI Installed", "brew", "install", "mas")
 					install.installsMas = true
 					steps = append(steps, install)
 					hasMas = true
@@ -80,19 +81,19 @@ func update(in io.Reader, out io.Writer, color bool, platform string, available 
 			}
 		}
 		if hasMas {
-			outdated := command("mas", "outdated")
+			outdated := command("Check for Mac App Store updates", "Mac App Store Update Check Complete", "mas", "outdated")
 			outdated.needsMas = true
 			steps = append(steps, outdated)
 		}
 		if port := "/opt/local/bin/port"; available(port) {
-			steps = append(steps, command(sudo, port, "selfupdate"), command(sudo, port, "upgrade", "outdated"))
+			steps = append(steps, command("Refresh MacPorts", "MacPorts Refreshed", sudo, port, "selfupdate"), command("Update MacPorts packages", "MacPorts Packages Updated", sudo, port, "upgrade", "outdated"))
 		}
 		for _, pkgin := range []string{"/opt/pkg/bin/pkgin", "/usr/pkg/bin/pkgin"} {
 			if available(pkgin) {
-				steps = append(steps, command(sudo, pkgin, "update"), command(sudo, pkgin, "upgrade"))
+				steps = append(steps, command("Refresh pkgsrc package lists", "pkgsrc Package Lists Refreshed", sudo, pkgin, "update"), command("Update pkgsrc packages", "pkgsrc Packages Updated", sudo, pkgin, "upgrade"))
 			}
 		}
-		steps = append(steps, command("/usr/sbin/softwareupdate", "--install", "--all"))
+		steps = append(steps, command("Install macOS software updates", "macOS Software Update Complete", "/usr/sbin/softwareupdate", "--install", "--all"))
 	}
 	if len(steps) == 0 {
 		return fmt.Errorf("no supported package manager found")
@@ -113,7 +114,7 @@ func update(in io.Reader, out io.Writer, color bool, platform string, available 
 			}
 			failed++
 		} else {
-			fmt.Fprintf(out, "%s%s%s %s passed\n", green, marker, reset, s.label)
+			fmt.Fprintf(out, "%s%s%s %s\n", green, marker, reset, s.success)
 		}
 	}
 	if failed > 0 {
