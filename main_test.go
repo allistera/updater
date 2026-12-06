@@ -76,7 +76,7 @@ func TestUpdate(t *testing.T) {
 		for _, fail := range append(slices.Clone(steps), "") {
 			var calls []string
 			var output strings.Builder
-			err := update(nil, &output, false, platform, func(path string) bool { return path != "/usr/pkg/bin/pkgin" }, func(name string, args ...string) error {
+			err := update(selection{}, nil, &output, false, platform, func(path string) bool { return path != "/usr/pkg/bin/pkgin" }, func(name string, args ...string) error {
 				step := strings.Join(append([]string{name}, args...), " ")
 				calls = append(calls, step)
 				if step == fail {
@@ -87,7 +87,13 @@ func TestUpdate(t *testing.T) {
 			if strings.Contains(output.String(), "failed: simulated failure") != (fail != "") {
 				t.Fatalf("unexpected failure output %q", output.String())
 			}
-			if !slices.Equal(calls, steps) || (err != nil) != (fail != "") {
+			want := slices.Clone(steps)
+			switch fail {
+			case "/usr/bin/sudo apt-get update", "brew update", "/usr/bin/sudo /opt/local/bin/port selfupdate", "/usr/bin/sudo /opt/pkg/bin/pkgin update":
+				i := slices.Index(want, fail)
+				want = slices.Delete(want, i+1, i+2)
+			}
+			if !slices.Equal(calls, want) || (err != nil) != (fail != "") {
 				t.Fatalf("failure at %q: calls %v, error %v", fail, calls, err)
 			}
 		}
@@ -96,7 +102,7 @@ func TestUpdate(t *testing.T) {
 
 func TestStepLabels(t *testing.T) {
 	var output strings.Builder
-	err := update(nil, &output, false, "linux", func(name string) bool { return name == "pipx" || name == "docker" }, func(string, ...string) error { return nil })
+	err := update(selection{}, nil, &output, false, "linux", func(name string) bool { return name == "pipx" || name == "docker" }, func(string, ...string) error { return nil })
 	want := "Updater\n\n[1/3] Update user pipx apps\n[1/3] User pipx Apps Updated\n\n[2/3] Check system-wide pipx apps for updates\n[2/3] System-wide pipx Check Complete\n\n[3/3] Check running Docker containers for updates\n[3/3] Docker Update Check Complete\n\nComplete · All steps succeeded.\n"
 	if err != nil || output.String() != want {
 		t.Fatalf("output %q, error %v", output.String(), err)
@@ -106,18 +112,18 @@ func TestStepLabels(t *testing.T) {
 func TestStepResultColors(t *testing.T) {
 	for _, color := range []bool{false, true} {
 		var output strings.Builder
-		err := update(nil, &output, color, "linux", func(name string) bool { return name == "brew" }, func(_ string, args ...string) error {
+		err := update(selection{}, nil, &output, color, "linux", func(name string) bool { return name == "brew" }, func(_ string, args ...string) error {
 			if args[0] == "update" {
 				return errors.New("offline")
 			}
 			return nil
 		})
-		red, green, reset := "", "", ""
+		red, reset := "", ""
 		if color {
-			red, green, reset = "\x1b[1;31m", "\x1b[1;32m", "\x1b[0m"
+			red, reset = "\x1b[1;31m", "\x1b[0m"
 		}
 		if err == nil || !strings.Contains(output.String(), red+"[1/2]"+reset+" Refresh Homebrew failed: offline") ||
-			!strings.Contains(output.String(), green+"[2/2]"+reset+" Homebrew Packages Updated") {
+			!strings.Contains(output.String(), "[2/2] Update Homebrew packages skipped because refresh failed") {
 			t.Fatalf("color=%t: output %q, error %v", color, output.String(), err)
 		}
 	}
@@ -125,7 +131,7 @@ func TestStepResultColors(t *testing.T) {
 
 func TestMacWithoutPackageManagers(t *testing.T) {
 	var calls []string
-	err := update(nil, io.Discard, false, "darwin", func(string) bool { return false }, func(name string, args ...string) error {
+	err := update(selection{}, nil, io.Discard, false, "darwin", func(string) bool { return false }, func(name string, args ...string) error {
 		calls = append(calls, name)
 		return nil
 	})
@@ -135,7 +141,7 @@ func TestMacWithoutPackageManagers(t *testing.T) {
 }
 
 func TestLinuxWithoutPackageManagers(t *testing.T) {
-	err := update(nil, io.Discard, false, "linux", func(string) bool { return false }, func(string, ...string) error {
+	err := update(selection{}, nil, io.Discard, false, "linux", func(string) bool { return false }, func(string, ...string) error {
 		t.Fatal("ran a command without a package manager")
 		return nil
 	})
@@ -152,7 +158,7 @@ func TestOptionalMasInstall(t *testing.T) {
 		}
 		var commands []string
 		var output strings.Builder
-		err := update(input, &output, false, "darwin", func(name string) bool { return name == "brew" }, func(name string, args ...string) error {
+		err := update(selection{}, input, &output, false, "darwin", func(name string) bool { return name == "brew" }, func(name string, args ...string) error {
 			commands = append(commands, strings.Join(append([]string{name}, args...), " "))
 			return nil
 		})
@@ -170,7 +176,7 @@ func TestOptionalMasInstall(t *testing.T) {
 func TestFailedMasInstall(t *testing.T) {
 	var calls []string
 	var output strings.Builder
-	err := update(strings.NewReader("y\n"), &output, false, "darwin", func(name string) bool { return name == "brew" }, func(name string, args ...string) error {
+	err := update(selection{}, strings.NewReader("y\n"), &output, false, "darwin", func(name string) bool { return name == "brew" }, func(name string, args ...string) error {
 		calls = append(calls, strings.Join(append([]string{name}, args...), " "))
 		if name == "brew" && args[0] == "install" {
 			return errors.New("offline")
@@ -185,7 +191,7 @@ func TestFailedMasInstall(t *testing.T) {
 
 func TestUpdateRemote(t *testing.T) {
 	failure := errors.New("SSH failed")
-	err := updateRemote("ubuntu@vps", true, func(name string, args ...string) error {
+	err := updateRemote(selection{}, "ubuntu@vps", true, func(name string, args ...string) error {
 		want := []string{"-t", "--", "ubuntu@vps"}
 		if name != "ssh" || len(args) != 4 || !slices.Equal(args[:3], want) {
 			t.Fatalf("unexpected command %s %v", name, args)
@@ -200,7 +206,7 @@ func TestUpdateRemote(t *testing.T) {
 		t.Fatalf("expected SSH failure, got %v", err)
 	}
 	for _, host := range []string{"", "-oProxyCommand=x", "ubuntu@", "host;cmd"} {
-		if err := updateRemote(host, false, func(string, ...string) error {
+		if err := updateRemote(selection{}, host, false, func(string, ...string) error {
 			t.Fatal("ran SSH with invalid destination", host)
 			return nil
 		}); err == nil {
@@ -218,7 +224,7 @@ func TestRemotePackageUpdates(t *testing.T) {
 		"npm":     `echo RAN npm "$@"`,
 		"pipx":    fakePipx,
 	}, "sh", "tr", "mktemp", "tee", "grep", "rm")
-	err := updateRemote("host", false, func(_ string, args ...string) error {
+	err := updateRemote(selection{}, "host", false, func(_ string, args ...string) error {
 		output, status := runScript(dir, args[3])
 		want := []string{"sudo apt-get update", "sudo apt-get upgrade -y", "brew update", "brew upgrade", "npm update --global", "pipx upgrade-all", "pipx upgrade-all --global"}
 		if status != 0 || !slices.Equal(ran(output), want) ||
@@ -240,13 +246,13 @@ func TestRemoteContinuesAfterFailure(t *testing.T) {
 		"brew":  `[ "$1" != update ]`,
 	})
 	for _, color := range []bool{false, true} {
-		red, green, reset := "", "", ""
+		red, reset := "", ""
 		if color {
-			red, green, reset = "\x1b[1;31m", "\x1b[1;32m", "\x1b[0m"
+			red, reset = "\x1b[1;31m", "\x1b[0m"
 		}
 		output, status := runScript(dir, remoteScript, "color="+map[bool]string{false: "false", true: "true"}[color])
 		if status != 1 || !strings.Contains(output, red+"[1/2]"+reset+" Refresh Homebrew failed (exit 1)\n") ||
-			!strings.Contains(output, green+"[2/2]"+reset+" Homebrew Packages Updated\n") ||
+			!strings.Contains(output, "[2/2] Update Homebrew packages skipped because refresh failed\n") ||
 			!strings.HasSuffix(output, "Updater: 1 of 2 steps failed\n") {
 			t.Fatalf("color=%t: status %d, output %q", color, status, output)
 		}
@@ -280,7 +286,7 @@ func TestLocalAndRemoteParity(t *testing.T) {
 		t.Run(platform, func(t *testing.T) {
 			installed := []string{"apt-get", "brew", "npm", "pipx", "docker", "mas", "/opt/local/bin/port", "/opt/pkg/bin/pkgin"}
 			var local strings.Builder
-			err := update(nil, &local, false, platform, func(name string) bool { return slices.Contains(installed, name) }, func(string, ...string) error { return nil })
+			err := update(selection{}, nil, &local, false, platform, func(name string) bool { return slices.Contains(installed, name) }, func(string, ...string) error { return nil })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -375,5 +381,39 @@ esac
 				t.Fatalf("output %q, error %v", out, err)
 			}
 		})
+	}
+}
+
+func TestManagerFilters(t *testing.T) {
+	only, err := managerList("brew, npm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{"", "apt,", "unknown"} {
+		if _, err := managerList(invalid); err == nil {
+			t.Errorf("accepted %q", invalid)
+		}
+	}
+	selected := selection{only: only, skip: []string{"brew"}}
+	var local []string
+	var output strings.Builder
+	err = update(selected, strings.NewReader("y\n"), &output, false, "darwin", func(name string) bool { return name != "mas" }, func(name string, args ...string) error {
+		local = append(local, strings.Join(append([]string{name}, args...), " "))
+		return nil
+	})
+	want := []string{"npm update --global"}
+	if err != nil || !slices.Equal(local, want) || strings.Contains(output.String(), "[y/N]") {
+		t.Fatalf("local commands %v, output %q, error %v", local, output.String(), err)
+	}
+	dir := mockBin(t, map[string]string{"uname": "echo Linux", "brew": "echo RAN brew", "npm": `echo RAN npm "$@"`, "docker": "echo RAN docker"}, "sh", "tr")
+	err = updateRemote(selected, "host", false, func(_ string, args ...string) error {
+		output, status := runScript(dir, args[3])
+		if status != 0 || !slices.Equal(ran(output), want) {
+			t.Fatalf("remote status %d, output %q", status, output)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

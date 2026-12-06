@@ -20,6 +20,17 @@ To start updating the local machine, run the following command.
 
 To update another machine over SSH, see [Update a remote host](#update-a-remote-host).
 
+## Choose what to update
+
+Use `--only` to select managers and `--skip` to exclude them. Place flags before `remote` for SSH runs.
+
+```sh
+./updater --only brew
+./updater --skip docker,macos remote ubuntu@vps
+```
+
+Valid names are `apt`, `brew`, `npm`, `pipx`, `docker`, `mas`, `macports`, `pkgsrc`, and `macos`. Both flags accept comma-separated lists and can be repeated. Exclusions take precedence. The updater keeps its usual step order and exits with an error if the selection leaves no available steps. Selecting `pkgsrc` covers both supported installation paths.
+
 ## What it updates
 
 The updater runs these steps in order, skipping tools that are not installed:
@@ -48,7 +59,7 @@ Notes on individual steps:
 
 - Each step shows its position and a plain-language description while streaming the tool’s own output. For example, a successful global npm update ends with `All Global NPM Packages Updated`.
 - After a step finishes, its marker appears green for a pass or red for a failure. Set `NO_COLOR=1` to disable color.
-- A failed step is reported and the remaining steps still run.
+- If an APT, Homebrew, MacPorts, or pkgsrc refresh exits with an error, the updater reports the failure and skips the corresponding upgrade. Other managers and the other pkgsrc installation can still run.
 - The exit status is nonzero if any step failed, or if no supported package manager was found.
 
 ## Update a remote host

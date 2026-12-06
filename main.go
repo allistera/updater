@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -23,16 +24,44 @@ var pipxScript string
 //go:embed remote.sh
 var remoteScript string
 
+var managers = []string{"apt", "brew", "npm", "pipx", "docker", "mas", "macports", "pkgsrc", "macos"}
+
+type selection struct {
+	only, skip []string
+}
+
+func managerList(value string) ([]string, error) {
+	names := strings.Split(value, ",")
+	for i, name := range names {
+		names[i] = strings.TrimSpace(name)
+		if !slices.Contains(managers, names[i]) {
+			return nil, fmt.Errorf("unknown manager %q (choose from %s)", names[i], strings.Join(managers, ", "))
+		}
+	}
+	return names, nil
+}
+
+func (s selection) includes(name string) bool {
+	return (len(s.only) == 0 || slices.Contains(s.only, name)) && !slices.Contains(s.skip, name)
+}
+
 type step struct {
-	label       string
-	success     string
-	command     []string
-	installsMas bool
-	needsMas    bool
+	label        string
+	success      string
+	command      []string
+	installsMas  bool
+	needsMas     bool
+	needsRefresh bool
 }
 
 func command(label, success string, args ...string) step {
 	return step{label: label, success: success, command: args}
+}
+
+func upgrade(label, success string, args ...string) step {
+	s := command(label, success, args...)
+	s.needsRefresh = true
+	return s
 }
 
 func shell(label, success, script string) step {
@@ -41,7 +70,7 @@ func shell(label, success, script string) step {
 
 // Keep this list in step with steps() in remote.sh; TestLocalAndRemoteParity
 // compares the two.
-func update(in io.Reader, out io.Writer, color bool, platform string, available func(string) bool, run func(string, ...string) error) error {
+func update(selected selection, in io.Reader, out io.Writer, color bool, platform string, available func(string) bool, run func(string, ...string) error) error {
 	accent, green, red, reset := "", "", "", ""
 	if color {
 		accent, green, red, reset = "\x1b[1;36m", "\x1b[1;32m", "\x1b[1;31m", "\x1b[0m"
@@ -49,25 +78,25 @@ func update(in io.Reader, out io.Writer, color bool, platform string, available 
 	fmt.Fprintf(out, "%sUpdater%s\n", accent, reset)
 	const sudo = "/usr/bin/sudo"
 	var steps []step
-	if available("apt-get") {
-		steps = append(steps, command("Refresh APT package lists", "APT Package Lists Refreshed", sudo, "apt-get", "update"), command("Update APT packages", "APT Packages Updated", sudo, "apt-get", "upgrade", "-y"))
+	if selected.includes("apt") && available("apt-get") {
+		steps = append(steps, command("Refresh APT package lists", "APT Package Lists Refreshed", sudo, "apt-get", "update"), upgrade("Update APT packages", "APT Packages Updated", sudo, "apt-get", "upgrade", "-y"))
 	}
 	hasBrew := available("brew")
-	if hasBrew {
-		steps = append(steps, command("Refresh Homebrew", "Homebrew Refreshed", "brew", "update"), command("Update Homebrew packages", "Homebrew Packages Updated", "brew", "upgrade"))
+	if selected.includes("brew") && hasBrew {
+		steps = append(steps, command("Refresh Homebrew", "Homebrew Refreshed", "brew", "update"), upgrade("Update Homebrew packages", "Homebrew Packages Updated", "brew", "upgrade"))
 	}
-	if available("npm") {
+	if selected.includes("npm") && available("npm") {
 		steps = append(steps, command("Update global NPM packages", "All Global NPM Packages Updated", "npm", "update", "--global"))
 	}
-	if available("pipx") {
+	if selected.includes("pipx") && available("pipx") {
 		steps = append(steps, command("Update user pipx apps", "User pipx Apps Updated", "pipx", "upgrade-all"), shell("Check system-wide pipx apps for updates", "System-wide pipx Check Complete", pipxScript+"\nglobal_pipx"))
 	}
-	if available("docker") {
+	if selected.includes("docker") && available("docker") {
 		steps = append(steps, shell("Check running Docker containers for updates", "Docker Update Check Complete", dockerScript+"\nupdate_docker"))
 	}
 	if platform == "darwin" {
-		hasMas := available("mas")
-		if !hasMas && hasBrew && in != nil {
+		hasMas := selected.includes("mas") && available("mas")
+		if selected.includes("mas") && !hasMas && hasBrew && in != nil {
 			fmt.Fprint(out, "Install mas with Homebrew to check for Mac App Store updates? [y/N] ")
 			scanner := bufio.NewScanner(in)
 			if scanner.Scan() {
@@ -85,23 +114,34 @@ func update(in io.Reader, out io.Writer, color bool, platform string, available 
 			outdated.needsMas = true
 			steps = append(steps, outdated)
 		}
-		if port := "/opt/local/bin/port"; available(port) {
-			steps = append(steps, command("Refresh MacPorts", "MacPorts Refreshed", sudo, port, "selfupdate"), command("Update MacPorts packages", "MacPorts Packages Updated", sudo, port, "upgrade", "outdated"))
+		if port := "/opt/local/bin/port"; selected.includes("macports") && available(port) {
+			steps = append(steps, command("Refresh MacPorts", "MacPorts Refreshed", sudo, port, "selfupdate"), upgrade("Update MacPorts packages", "MacPorts Packages Updated", sudo, port, "upgrade", "outdated"))
 		}
 		for _, pkgin := range []string{"/opt/pkg/bin/pkgin", "/usr/pkg/bin/pkgin"} {
-			if available(pkgin) {
-				steps = append(steps, command("Refresh pkgsrc package lists", "pkgsrc Package Lists Refreshed", sudo, pkgin, "update"), command("Update pkgsrc packages", "pkgsrc Packages Updated", sudo, pkgin, "upgrade"))
+			if selected.includes("pkgsrc") && available(pkgin) {
+				steps = append(steps, command("Refresh pkgsrc package lists", "pkgsrc Package Lists Refreshed", sudo, pkgin, "update"), upgrade("Update pkgsrc packages", "pkgsrc Packages Updated", sudo, pkgin, "upgrade"))
 			}
 		}
-		steps = append(steps, command("Install macOS software updates", "macOS Software Update Complete", "/usr/sbin/softwareupdate", "--install", "--all"))
+		if selected.includes("macos") {
+			steps = append(steps, command("Install macOS software updates", "macOS Software Update Complete", "/usr/sbin/softwareupdate", "--install", "--all"))
+		}
 	}
 	if len(steps) == 0 {
+		if len(selected.only)+len(selected.skip) > 0 {
+			return errors.New("no selected update steps available")
+		}
 		return fmt.Errorf("no supported package manager found")
 	}
 	failed := 0
+	previousFailed := false
 	masInstallFailed := false
 	for i, s := range steps {
 		marker := fmt.Sprintf("[%d/%d]", i+1, len(steps))
+		if s.needsRefresh && previousFailed {
+			fmt.Fprintf(out, "\n%s %s skipped because refresh failed\n", marker, s.label)
+			continue
+		}
+		previousFailed = false
 		if masInstallFailed && s.needsMas {
 			fmt.Fprintf(out, "\n%s %s skipped because installation failed\n", marker, s.label)
 			continue
@@ -112,6 +152,7 @@ func update(in io.Reader, out io.Writer, color bool, platform string, available 
 			if s.installsMas {
 				masInstallFailed = true
 			}
+			previousFailed = true
 			failed++
 		} else {
 			fmt.Fprintf(out, "%s%s%s %s\n", green, marker, reset, s.success)
@@ -136,11 +177,18 @@ var remoteDestination = regexp.MustCompile(`^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-z
 // and tcsh login shells reject a quoted string that spans lines.
 const remoteSeparator = "\x1f"
 
-func updateRemote(host string, color bool, run func(string, ...string) error) error {
+func updateRemote(selected selection, host string, color bool, run func(string, ...string) error) error {
 	if !remoteDestination.MatchString(host) {
 		return fmt.Errorf("invalid SSH destination %q (expected [user@]host)", host)
 	}
-	script := fmt.Sprintf("color=%t\n%s\n%s\n%s", color, dockerScript, pipxScript, remoteScript)
+	var enabled []string
+	for _, name := range managers {
+		if selected.includes(name) {
+			enabled = append(enabled, name)
+		}
+	}
+	filterActive := len(selected.only)+len(selected.skip) > 0
+	script := fmt.Sprintf("filter_active=%t\nenabled=%s\ncolor=%t\n%s\n%s\n%s", filterActive, strings.Join(enabled, ","), color, dockerScript, pipxScript, remoteScript)
 	if strings.Contains(script, remoteSeparator) {
 		return errors.New("remote script contains the reserved separator character")
 	}
@@ -151,13 +199,24 @@ func updateRemote(host string, color bool, run func(string, ...string) error) er
 
 func main() {
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "Usage: updater\n       updater remote [user@]host\nUpdate installed package managers (APT, Homebrew, npm, pipx, MacPorts, pkgin), running Docker containers, and macOS system software.")
+		fmt.Fprintln(os.Stderr, "Usage: updater [--only list] [--skip list]\n       updater [--only list] [--skip list] remote [user@]host\nUpdate installed package managers (APT, Homebrew, npm, pipx, MacPorts, pkgin), running Docker containers, and macOS system software.")
 	}
+	var selected selection
+	flag.Func("only", "include comma-separated managers", func(value string) error {
+		names, err := managerList(value)
+		selected.only = append(selected.only, names...)
+		return err
+	})
+	flag.Func("skip", "exclude comma-separated managers", func(value string) error {
+		names, err := managerList(value)
+		selected.skip = append(selected.skip, names...)
+		return err
+	})
 	flag.Parse()
 	info, err := os.Stdout.Stat()
 	color := err == nil && info.Mode()&os.ModeCharDevice != 0 && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
 	if flag.NArg() == 2 && flag.Arg(0) == "remote" {
-		if err := updateRemote(flag.Arg(1), color, runCommand); err != nil {
+		if err := updateRemote(selected, flag.Arg(1), color, runCommand); err != nil {
 			// SSH or the remote script has already reported a nonzero exit.
 			var exitErr *exec.ExitError
 			if errors.As(err, &exitErr) {
@@ -176,7 +235,7 @@ func main() {
 	if stdin, statErr := os.Stdin.Stat(); statErr == nil && stdin.Mode()&os.ModeCharDevice != 0 {
 		promptInput = os.Stdin
 	}
-	err = update(promptInput, os.Stdout, color, runtime.GOOS, func(path string) bool { _, err := exec.LookPath(path); return err == nil }, runCommand)
+	err = update(selected, promptInput, os.Stdout, color, runtime.GOOS, func(path string) bool { _, err := exec.LookPath(path); return err == nil }, runCommand)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Updater:", err)
 		os.Exit(1)
