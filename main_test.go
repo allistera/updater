@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -69,7 +70,7 @@ esac`
 func TestUpdate(t *testing.T) {
 	for _, platform := range []string{"darwin", "linux"} {
 		steps := []string{"/usr/bin/sudo apt-get update", "/usr/bin/sudo apt-get upgrade -y", "brew update", "brew upgrade", "npm update --global", "pipx upgrade-all"}
-		steps = append(steps, "sh -c "+pipxScript+"\nglobal_pipx", "sh -c "+selection{}.dockerHelper()+"\nupdate_docker")
+		steps = append(steps, "sh -c "+pipxScript+"\nglobal_pipx", "sh -c "+selection{}.dockerHelper()+"\nupdate_docker", "sh -c "+selection{}.dockerHelper()+"\nupdate_docker_images")
 		if platform == "darwin" {
 			steps = append(steps, "mas outdated", "/usr/bin/sudo /opt/local/bin/port selfupdate", "/usr/bin/sudo /opt/local/bin/port upgrade outdated", "/usr/bin/sudo /opt/pkg/bin/pkgin update", "/usr/bin/sudo /opt/pkg/bin/pkgin upgrade", "/usr/sbin/softwareupdate --install --all")
 		}
@@ -103,7 +104,7 @@ func TestUpdate(t *testing.T) {
 func TestStepLabels(t *testing.T) {
 	var output strings.Builder
 	err := update(selection{}, nil, &output, false, "linux", func(name string) bool { return name == "pipx" || name == "docker" }, func(string, ...string) error { return nil })
-	want := "Updater\n\n[1/3] Update user pipx apps\n[1/3] User pipx Apps Updated\n\n[2/3] Check system-wide pipx apps for updates\n[2/3] System-wide pipx Check Complete\n\n[3/3] Check running Docker containers for updates\n[3/3] Docker Update Check Complete\n\nComplete · All steps succeeded.\n"
+	want := "Updater\n\n[1/4] Update user pipx apps\n[1/4] User pipx Apps Updated\n\n[2/4] Check system-wide pipx apps for updates\n[2/4] System-wide pipx Check Complete\n\n[3/4] Check running Docker containers for updates\n[3/4] Docker Update Check Complete\n\n[4/4] Pull updates for Docker images\n[4/4] Docker Images Updated\n\nComplete · All steps succeeded.\n"
 	if err != nil || output.String() != want {
 		t.Fatalf("output %q, error %v", output.String(), err)
 	}
@@ -384,6 +385,50 @@ esac
 	}
 }
 
+// fakeDockerImages lists a pullable image, an image built locally, and an
+// untagged image. Pulling web:latest changes its ID; $mode controls failures.
+// Pulls and removals are logged to $state/log, because the script hides the
+// output of removals.
+const fakeDockerImages = `case "$1 $2" in
+"info ") ;;
+"image ls") [ "$*" = "image ls --digests --filter dangling=false --format {{.Digest}} {{.Repository}}:{{.Tag}}" ] || exit 2
+    [ "$mode" = empty ] && exit 0
+    printf 'sha256:aaa web:latest\n<none> local:dev\nsha256:bbb db:16\nsha256:ccc app:<none>\n' ;;
+"image inspect") if [ -e "$state/$5" ]; then echo new-$5; else echo old-$5; fi ;;
+"image rm") echo RAN docker "$@" >>"$state/log" ;;
+"pull "*) echo RAN docker "$@" >>"$state/log"
+    [ "$mode" = failed ] && [ "$2" = db:16 ] && exit 1
+    [ "$2" = web:latest ] && : >"$state/$2"
+    exit 0 ;;
+*) exit 2 ;;
+esac`
+
+func TestDockerImageUpdates(t *testing.T) {
+	dir := mockBin(t, map[string]string{"docker": fakeDockerImages}, "sh")
+	pulls := []string{"docker pull web:latest", "docker pull db:16"}
+	for _, tc := range []struct {
+		mode   string
+		keep   bool
+		status int
+		ran    []string
+		output string
+	}{
+		{"empty", false, 0, nil, "No tagged Docker images from a registry."},
+		{"working", false, 0, append(slices.Clone(pulls[:1]), "docker image rm old-web:latest", pulls[1]), ""},
+		{"working", true, 0, pulls, ""},
+		{"failed", false, 1, append(slices.Clone(pulls[:1]), "docker image rm old-web:latest", pulls[1]), "1 of 2 Docker images could not be pulled."},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			state := t.TempDir()
+			output, status := runScript(dir, dockerScript+"\nupdate_docker_images", "mode="+tc.mode, "state="+state, "keep_docker_images="+strconv.FormatBool(tc.keep))
+			log, _ := os.ReadFile(filepath.Join(state, "log"))
+			if status != tc.status || !slices.Equal(ran(string(log)), tc.ran) || !strings.Contains(output, tc.output) {
+				t.Fatalf("keep=%t: status %d, output %q, log %q", tc.keep, status, output, log)
+			}
+		})
+	}
+}
+
 func TestManagerFilters(t *testing.T) {
 	only, err := managerList("brew, npm")
 	if err != nil {
@@ -438,7 +483,9 @@ esac`,
 			}
 		}
 		err := update(selected, nil, io.Discard, false, "linux", func(name string) bool { return name == "docker" }, func(_ string, args ...string) error {
-			check(args[1])
+			if !strings.HasSuffix(args[1], "\nupdate_docker_images") {
+				check(args[1])
+			}
 			return nil
 		})
 		if err != nil {

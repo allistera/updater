@@ -97,7 +97,7 @@ func update(selected selection, in io.Reader, out io.Writer, color bool, platfor
 		steps = append(steps, command("Update user pipx apps", "User pipx Apps Updated", "pipx", "upgrade-all"), shell("Check system-wide pipx apps for updates", "System-wide pipx Check Complete", pipxScript+"\nglobal_pipx"))
 	}
 	if selected.includes("docker") && available("docker") {
-		steps = append(steps, shell("Check running Docker containers for updates", "Docker Update Check Complete", selected.dockerHelper()+"\nupdate_docker"))
+		steps = append(steps, shell("Check running Docker containers for updates", "Docker Update Check Complete", selected.dockerHelper()+"\nupdate_docker"), shell("Pull updates for Docker images", "Docker Images Updated", selected.dockerHelper()+"\nupdate_docker_images"))
 	}
 	if platform == "darwin" {
 		hasMas := selected.includes("mas") && available("mas")
@@ -204,10 +204,10 @@ func updateRemote(selected selection, host string, color bool, run func(string, 
 
 func main() {
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "Usage: updater [--only list] [--skip list] [--keep-docker-images]\n       updater [--only list] [--skip list] [--keep-docker-images] remote [user@]host\nUpdate installed package managers (APT, Homebrew, npm, pipx, MacPorts, pkgin), running Docker containers, and macOS system software.")
+		fmt.Fprintln(os.Stderr, "Usage: updater [--only list] [--skip list] [--keep-docker-images]\n       updater [--only list] [--skip list] [--keep-docker-images] remote [user@]host\nUpdate installed package managers (APT, Homebrew, npm, pipx, MacPorts, pkgin), running Docker containers and images, and macOS system software.")
 	}
 	var selected selection
-	flag.BoolVar(&selected.keepDockerImages, "keep-docker-images", false, "keep old Docker images after updating containers")
+	flag.BoolVar(&selected.keepDockerImages, "keep-docker-images", false, "keep old Docker images after updating containers and images")
 	flag.Func("only", "include comma-separated managers", func(value string) error {
 		names, err := managerList(value)
 		selected.only = append(selected.only, names...)

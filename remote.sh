@@ -73,6 +73,7 @@ steps() {
     fi
     if selected docker && has docker; then
         step 'Check running Docker containers for updates' 'Docker Update Check Complete' update_docker
+        step 'Pull updates for Docker images' 'Docker Images Updated' update_docker_images
     fi
     if [ "$platform" = Darwin ]; then
         if [ "$install_mas" = true ]; then

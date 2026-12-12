@@ -1,6 +1,6 @@
 # updater
 
-A terminal CLI that updates the package managers it finds, running Docker containers, and macOS system software. It works on the local machine or on a remote host over SSH.
+A terminal CLI that updates the package managers it finds, Docker containers and images, and macOS system software. It works on the local machine or on a remote host over SSH.
 
 ## Getting started
 
@@ -41,7 +41,7 @@ The updater runs these steps in order, skipping tools that are not installed:
 | Homebrew | `brew` on PATH | `brew update`, `brew upgrade` |
 | npm | `npm` on PATH | `npm update --global` |
 | pipx | `pipx` on PATH | `pipx upgrade-all`, `pipx upgrade-all --global` |
-| Docker | `docker` on PATH | Watchtower, run once (see [Docker containers](#docker-containers)) |
+| Docker | `docker` on PATH | Watchtower, run once, then `docker pull` for each tagged image (see [Docker containers and images](#docker-containers-and-images)) |
 | Mac App Store | `mas` on PATH, macOS only | `mas outdated` |
 | MacPorts | `/opt/local/bin/port`, macOS only | `sudo port selfupdate`, `sudo port upgrade outdated` |
 | pkgsrc | `/opt/pkg/bin/pkgin` and `/usr/pkg/bin/pkgin`, macOS only | `sudo pkgin update`, `sudo pkgin upgrade` for each installation |
@@ -70,15 +70,16 @@ Run `./updater remote ubuntu@vps`, substituting your SSH destination or host ali
 - SSH and sudo may prompt for authentication.
 - The remote host needs no updater installation. It needs a POSIX `sh`; the login shell itself can be another shell, such as zsh or csh.
 
-## Docker containers
+## Docker containers and images
 
 Local and remote runs check whether the Docker CLI can reach its daemon.
 
-- If the daemon is not running, the Docker step is skipped.
-- If the current user is not permitted to use the daemon, the Docker step fails.
-- Otherwise the updater lists running containers and runs Watchtower once against those names. It pulls updates for their configured image references and recreates containers whose images changed, briefly interrupting those services.
+- If the daemon is not running, the Docker steps are skipped.
+- If the current user is not permitted to use the daemon, the Docker steps fail.
+- Otherwise the updater first lists running containers and runs Watchtower once against those names. It pulls updates for their configured image references and recreates containers whose images changed, briefly interrupting those services.
 - Stopped containers are skipped. A version tag stays on that tag, and a digest pin stays on that digest.
-- Watchtower removes the previous images of containers it updates by default. To keep those images, pass `--keep-docker-images`. For example, use `./updater --only docker --keep-docker-images` locally or `./updater --only docker --keep-docker-images remote user@host` over SSH.
+- Next, the updater runs `docker pull` for every tagged image on the host, including images with no running container. Images built locally, which have no registry digest, and untagged images are skipped. If any pull fails, the step fails after trying the rest.
+- By default, Watchtower removes the previous images of containers it updates, and the image step removes the previous image of each tag it updates unless a container or another tag still uses it. To keep those images, pass `--keep-docker-images`. For example, use `./updater --only docker --keep-docker-images` locally or `./updater --only docker --keep-docker-images remote user@host` over SSH.
 
 The temporary Watchtower 1.24.3 container uses a pinned image digest and accesses the daemon through its host-side `/var/run/docker.sock`. This requires a daemon exposing that socket. Watchtower exclusion labels are respected. Private registries requiring credentials may need separate configuration.
 
