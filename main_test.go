@@ -69,7 +69,7 @@ esac`
 
 func TestUpdate(t *testing.T) {
 	for _, platform := range []string{"darwin", "linux"} {
-		steps := []string{"/usr/bin/sudo apt-get update", "/usr/bin/sudo apt-get upgrade -y", "brew update", "brew upgrade", "npm update --global", "pipx upgrade-all"}
+		steps := []string{"/usr/bin/sudo apt-get update", "/usr/bin/sudo apt-get upgrade -y", "brew update", "brew upgrade", "npm update --global", "npx skills update", "pipx upgrade-all"}
 		steps = append(steps, "sh -c "+pipxScript+"\nglobal_pipx", "sh -c "+selection{}.dockerHelper()+"\nupdate_docker", "sh -c "+selection{}.dockerHelper()+"\nupdate_docker_images")
 		if platform == "darwin" {
 			steps = append(steps, "mas outdated", "/usr/bin/sudo /opt/local/bin/port selfupdate", "/usr/bin/sudo /opt/local/bin/port upgrade outdated", "/usr/bin/sudo /opt/pkg/bin/pkgin update", "/usr/bin/sudo /opt/pkg/bin/pkgin upgrade", "/usr/sbin/softwareupdate --install --all")
@@ -223,15 +223,16 @@ func TestRemotePackageUpdates(t *testing.T) {
 		"sudo":    `echo RAN sudo "$@"`,
 		"brew":    `echo RAN brew "$@"`,
 		"npm":     `echo RAN npm "$@"`,
+		"npx":     `echo RAN npx "$@"`,
 		"pipx":    fakePipx,
 	}, "sh", "tr", "mktemp", "tee", "grep", "rm")
 	err := updateRemote(selection{}, "host", false, func(_ string, args ...string) error {
 		output, status := runScript(dir, args[3])
-		want := []string{"sudo apt-get update", "sudo apt-get upgrade -y", "brew update", "brew upgrade", "npm update --global", "pipx upgrade-all", "pipx upgrade-all --global"}
+		want := []string{"sudo apt-get update", "sudo apt-get upgrade -y", "brew update", "brew upgrade", "npm update --global", "npx skills update", "pipx upgrade-all", "pipx upgrade-all --global"}
 		if status != 0 || !slices.Equal(ran(output), want) ||
-			!strings.Contains(output, "[5/7] All Global NPM Packages Updated\n") ||
-			!strings.HasPrefix(output, "Updater\n\n[1/7] Refresh APT package lists\n") ||
-			!strings.HasSuffix(output, "[7/7] System-wide pipx Check Complete\n\nComplete · All steps succeeded.\n") {
+			!strings.Contains(output, "[5/8] All Global NPM Packages Updated\n") ||
+			!strings.HasPrefix(output, "Updater\n\n[1/8] Refresh APT package lists\n") ||
+			!strings.HasSuffix(output, "[8/8] System-wide pipx Check Complete\n\nComplete · All steps succeeded.\n") {
 			t.Errorf("status %d, output %q", status, output)
 		}
 		return nil
@@ -285,7 +286,7 @@ func TestLocalAndRemoteParity(t *testing.T) {
 	}
 	for platform, kernel := range map[string]string{"linux": "Linux", "darwin": "Darwin"} {
 		t.Run(platform, func(t *testing.T) {
-			installed := []string{"apt-get", "brew", "npm", "pipx", "docker", "mas", "/opt/local/bin/port", "/opt/pkg/bin/pkgin"}
+			installed := []string{"apt-get", "brew", "npm", "npx", "pipx", "docker", "mas", "/opt/local/bin/port", "/opt/pkg/bin/pkgin"}
 			var local strings.Builder
 			err := update(selection{}, nil, &local, false, platform, func(name string) bool { return slices.Contains(installed, name) }, func(string, ...string) error { return nil })
 			if err != nil {

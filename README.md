@@ -1,6 +1,6 @@
 # updater
 
-A terminal CLI that updates the package managers it finds, Docker containers and images, and macOS system software. It works on the local machine or on a remote host over SSH.
+A terminal CLI that updates the package managers it finds, AI skills, Docker containers and images, and macOS system software. It works on the local machine or on a remote host over SSH.
 
 ## Getting started
 
@@ -29,7 +29,7 @@ Use `--only` to select managers and `--skip` to exclude them. Place flags before
 ./updater --skip docker,macos remote ubuntu@vps
 ```
 
-Valid names are `apt`, `brew`, `npm`, `pipx`, `docker`, `mas`, `macports`, `pkgsrc`, and `macos`. Both flags accept comma-separated lists and can be repeated. Exclusions take precedence. The updater keeps its usual step order and exits with an error if the selection leaves no available steps. Selecting `pkgsrc` covers both supported installation paths.
+Valid names are `apt`, `brew`, `npm`, `skills`, `pipx`, `docker`, `mas`, `macports`, `pkgsrc`, and `macos`. Both flags accept comma-separated lists and can be repeated. Exclusions take precedence. The updater keeps its usual step order and exits with an error if the selection leaves no available steps. Selecting `pkgsrc` covers both supported installation paths.
 
 ## What it updates
 
@@ -40,6 +40,7 @@ The updater runs these steps in order, skipping tools that are not installed:
 | APT | `apt-get` on PATH | `sudo apt-get update`, `sudo apt-get upgrade -y` |
 | Homebrew | `brew` on PATH | `brew update`, `brew upgrade` |
 | npm | `npm` on PATH | `npm update --global` |
+| skills | `npx` on PATH | `npx skills update` |
 | pipx | `pipx` on PATH | `pipx upgrade-all`, `pipx upgrade-all --global` |
 | Docker | `docker` on PATH | Watchtower, run once, then `docker pull` for each tagged image (see [Docker containers and images](#docker-containers-and-images)) |
 | Mac App Store | `mas` on PATH, macOS only | `mas outdated` |

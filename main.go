@@ -24,7 +24,7 @@ var pipxScript string
 //go:embed remote.sh
 var remoteScript string
 
-var managers = []string{"apt", "brew", "npm", "pipx", "docker", "mas", "macports", "pkgsrc", "macos"}
+var managers = []string{"apt", "brew", "npm", "skills", "pipx", "docker", "mas", "macports", "pkgsrc", "macos"}
 
 type selection struct {
 	keepDockerImages bool
@@ -92,6 +92,9 @@ func update(selected selection, in io.Reader, out io.Writer, color bool, platfor
 	}
 	if selected.includes("npm") && available("npm") {
 		steps = append(steps, command("Update global NPM packages", "All Global NPM Packages Updated", "npm", "update", "--global"))
+	}
+	if selected.includes("skills") && available("npx") {
+		steps = append(steps, command("Update AI skills", "AI Skills Updated", "npx", "skills", "update"))
 	}
 	if selected.includes("pipx") && available("pipx") {
 		steps = append(steps, command("Update user pipx apps", "User pipx Apps Updated", "pipx", "upgrade-all"), shell("Check system-wide pipx apps for updates", "System-wide pipx Check Complete", pipxScript+"\nglobal_pipx"))
@@ -204,7 +207,7 @@ func updateRemote(selected selection, host string, color bool, run func(string, 
 
 func main() {
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "Usage: updater [--only list] [--skip list] [--keep-docker-images]\n       updater [--only list] [--skip list] [--keep-docker-images] remote [user@]host\nUpdate installed package managers (APT, Homebrew, npm, pipx, MacPorts, pkgin), running Docker containers and images, and macOS system software.")
+		fmt.Fprintln(os.Stderr, "Usage: updater [--only list] [--skip list] [--keep-docker-images]\n       updater [--only list] [--skip list] [--keep-docker-images] remote [user@]host\nUpdate installed package managers (APT, Homebrew, npm, pipx, MacPorts, pkgin), AI skills, running Docker containers and images, and macOS system software.")
 	}
 	var selected selection
 	flag.BoolVar(&selected.keepDockerImages, "keep-docker-images", false, "keep old Docker images after updating containers and images")
