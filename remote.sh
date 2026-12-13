@@ -68,7 +68,7 @@ steps() {
         step 'Update global NPM packages' 'All Global NPM Packages Updated' npm update --global
     fi
     if selected skills && has npx; then
-        step 'Update AI skills' 'AI Skills Updated' npx skills update
+        step 'Update AI skills' 'AI Skills Updated' npx skills update -g --discover
     fi
     if selected pipx && has pipx; then
         step 'Update user pipx apps' 'User pipx Apps Updated' pipx upgrade-all

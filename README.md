@@ -40,7 +40,7 @@ The updater runs these steps in order, skipping tools that are not installed:
 | APT | `apt-get` on PATH | `sudo apt-get update`, `sudo apt-get upgrade -y` |
 | Homebrew | `brew` on PATH | `brew update`, `brew upgrade` |
 | npm | `npm` on PATH | `npm update --global` |
-| skills | `npx` on PATH | `npx skills update` |
+| skills | `npx` on PATH | `npx skills update -g --discover` |
 | pipx | `pipx` on PATH | `pipx upgrade-all`, `pipx upgrade-all --global` |
 | Docker | `docker` on PATH | Watchtower, run once, then `docker pull` for each tagged image (see [Docker containers and images](#docker-containers-and-images)) |
 | Mac App Store | `mas` on PATH, macOS only | `mas outdated` |
