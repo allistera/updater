@@ -88,13 +88,13 @@ func update(selected selection, in io.Reader, out io.Writer, color bool, platfor
 	}
 	hasBrew := available("brew")
 	if selected.includes("brew") && hasBrew {
-		steps = append(steps, command("Refresh Homebrew", "Homebrew Refreshed", "brew", "update"), upgrade("Update Homebrew packages", "Homebrew Packages Updated", "brew", "upgrade"))
+		steps = append(steps, command("Refresh Homebrew", "Homebrew Refreshed", "brew", "update"), upgrade("Update Homebrew packages", "Homebrew Packages Updated", "brew", "upgrade", "--yes"))
 	}
 	if selected.includes("npm") && available("npm") {
 		steps = append(steps, command("Update global NPM packages", "All Global NPM Packages Updated", "npm", "update", "--global"))
 	}
 	if selected.includes("skills") && available("npx") {
-		steps = append(steps, command("Update AI skills", "AI Skills Updated", "npx", "skills", "update", "-g", "--discover"))
+		steps = append(steps, command("Update AI skills", "AI Skills Updated", "npx", "--yes", "skills", "update", "-g", "--discover"))
 	}
 	if selected.includes("pipx") && available("pipx") {
 		steps = append(steps, command("Update user pipx apps", "User pipx Apps Updated", "pipx", "upgrade-all"), shell("Check system-wide pipx apps for updates", "System-wide pipx Check Complete", pipxScript+"\nglobal_pipx"))

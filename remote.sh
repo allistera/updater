@@ -62,13 +62,13 @@ steps() {
     fi
     if selected brew && has brew; then
         step 'Refresh Homebrew' 'Homebrew Refreshed' brew update
-        needs_refresh=true step 'Update Homebrew packages' 'Homebrew Packages Updated' brew upgrade
+        needs_refresh=true step 'Update Homebrew packages' 'Homebrew Packages Updated' brew upgrade --yes
     fi
     if selected npm && has npm; then
         step 'Update global NPM packages' 'All Global NPM Packages Updated' npm update --global
     fi
     if selected skills && has npx; then
-        step 'Update AI skills' 'AI Skills Updated' npx skills update -g --discover
+        step 'Update AI skills' 'AI Skills Updated' npx --yes skills update -g --discover
     fi
     if selected pipx && has pipx; then
         step 'Update user pipx apps' 'User pipx Apps Updated' pipx upgrade-all
