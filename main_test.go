@@ -294,13 +294,10 @@ func TestLocalAndRemoteParity(t *testing.T) {
 			}
 
 			scripts := map[string]string{"uname": "echo " + kernel, "sudo": ":", "pipx": fakePipx, "usr/sbin/softwareupdate": ":"}
-			for _, name := range installed[:6] {
+			for _, name := range installed {
 				if name != "pipx" {
-					scripts[name] = ":"
+					scripts[strings.TrimPrefix(name, "/")] = ":"
 				}
-			}
-			for _, path := range installed[6:] {
-				scripts[path[1:]] = ":"
 			}
 			dir := mockBin(t, scripts, "mktemp", "tee", "grep", "rm")
 			script := dockerScript + "\n" + pipxScript + "\n" + remoteScript
